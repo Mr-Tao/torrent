@@ -38,8 +38,110 @@ jobs:
         run: go test -mod=readonly -v -run '^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)' -count=10 -timeout=5m .
       - run: go test -mod=readonly -race . ./internal/piecesha1 -count=1 -timeout=10m
 
+  negative-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.25.7'
+          cache: false
+      - name: Confirm the original implementation fails the new regression
+        shell: bash
+        run: |
+          git show 716ee20efd33abb3c935c51b6f262f5a5f0b2c0c:connection.go > connection.go
+          if go test -mod=readonly -v -run '^TestResponsiveZeroReadaheadRequestsCurrentPiece$' -count=1 -timeout=2m . > negative.log 2>&1; then
+            cat negative.log
+            echo 'Unexpected success: regression did not detect the original bug'
+            exit 1
+          fi
+          cat negative.log
+          grep -F -- '--- FAIL: TestResponsiveZeroReadaheadRequestsCurrentPiece' negative.log
+          grep -F 'zero readahead produced 1 requests, want 128' negative.log
+          go test -mod=readonly -v -run '^TestRequestIteratorNonResponsiveFallback$' -count=1 -timeout=2m .
+
   armv7:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.25.7'
+          cache: false
+      - name: Cross-compile ARMv7 using Debian Bullseye (GLIBC 2.31)
+        shell: bash
+        run: |
+          mkdir -p dist
+          docker pull debian:bullseye
+          docker image inspect --format '{{join .RepoDigests " "}}' debian:bullseye > dist/BUILD-INFO.txt
+          docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" -w /src \
+            -e GOTOOLCHAIN=local -e GOOS=linux -e GOARCH=arm -e GOARM=7 \
+            -e CGO_ENABLED=1 -e CC=arm-linux-gnueabihf-gcc debian:bullseye bash -euc '
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+              export PATH=/opt/go/bin:$PATH
+              go test -mod=readonly -buildvcs=false -c -o dist/piecesha1-arm.test ./internal/piecesha1
+              go test -mod=readonly -buildvcs=false -c -o dist/torrent-arm.test .
+              { go version; "$CC" --version; dpkg-query -W gcc-arm-linux-gnueabihf libc6-dev-armhf-cross libc6-armhf-cross; } >> dist/BUILD-INFO.txt
+            '
+          printf 'torrent: %s\n' "$(git rev-parse HEAD)" >> dist/BUILD-INFO.txt
+          for binary in dist/*.test; do
+            file "$binary"
+            readelf -h -A -d -V "$binary"
+            highest=$(readelf -V "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1)
+            test -n "$highest"
+            test "$(printf '%s\n' "$highest" GLIBC_2.31 | sort -V | tail -1)" = GLIBC_2.31
+            printf '%s: %s\n' "$binary" "$highest" | tee -a dist/BUILD-INFO.txt
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-armv7-bullseye
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  armv7-native:
+    needs: armv7
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: engine-armv7-bullseye
+          path: dist
+      - name: Require ARM64 host and disable binfmt emulation
+        shell: bash
+        run: |
+          uname -a
+          test "$(uname -m)" = aarch64
+          if ! mountpoint -q /proc/sys/fs/binfmt_misc; then
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          fi
+          echo 0 | sudo tee /proc/sys/fs/binfmt_misc/status
+          test "$(cat /proc/sys/fs/binfmt_misc/status)" = disabled
+      - name: Run ARM32 SHA-1 and responsive preload tests natively
+        shell: bash
+        run: |
+          chmod +x dist/*.test
+          docker run --rm --platform linux/arm/v7 -v "$PWD/dist:/dist:ro" debian:bullseye bash -euc '
+            test "$(getconf LONG_BIT)" = 32
+            getconf GNU_LIBC_VERSION
+            apt-get update
+            apt-get install -y --no-install-recommends libssl1.1
+            /dist/piecesha1-arm.test -test.v -test.run "^TestGoFallback$" -test.timeout=2m
+            /dist/piecesha1-arm.test -test.v -test.run "^TestOpenSSLEVP$" -test.timeout=2m
+            TS_SHA1_OPENSSL=0 /dist/torrent-arm.test -test.v -test.run "^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)" -test.count=10 -test.timeout=3m
+          '
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -49,24 +151,4 @@ jobs:
         with:
           go-version: '1.25.7'
           cache: false
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-      - name: Cross-compile ARMv7 SHA-1 tests (not executed)
-        env:
-          GOOS: linux
-          GOARCH: arm
-          GOARM: '7'
-          CGO_ENABLED: '1'
-          CC: arm-linux-gnueabihf-gcc
-        run: |
-          mkdir -p dist
-          go test -mod=readonly -c -o dist/piecesha1-arm.test ./internal/piecesha1
-          file dist/piecesha1-arm.test
-          readelf -h -A -d -V dist/piecesha1-arm.test
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: engine-armv7-compile-only
-          path: dist/piecesha1-arm.test
-          if-no-files-found: error
-          retention-days: 7
+      - run: go test -mod=readonly -race . ./internal/piecesha1 -count=1 -timeout=10m
