@@ -79,13 +79,15 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          docker pull debian:bullseye
-          docker image inspect --format '{{join .RepoDigests " "}}' debian:bullseye > dist/BUILD-INFO.txt
-          docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" -w /src \
+          docker pull debian:bullseye@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9
+          docker image inspect --format '{{join .RepoDigests " "}}' debian:bullseye@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 > dist/BUILD-INFO.txt
+          docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro -w /src \
             -e GOTOOLCHAIN=local -e GOOS=linux -e GOARCH=arm -e GOARM=7 \
-            -e CGO_ENABLED=1 -e CC=arm-linux-gnueabihf-gcc debian:bullseye bash -euc '
-              apt-get update
-              apt-get install -y --no-install-recommends ca-certificates gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+            -e CGO_ENABLED=1 -e CC=arm-linux-gnueabihf-gcc debian:bullseye@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9 bash -euc '
+              printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list
+              apt-get -o Dir::Etc::sourceparts=- update
+              apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+              export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
               export PATH=/opt/go/bin:$PATH
               go test -mod=readonly -buildvcs=false -c -o dist/piecesha1-arm.test ./internal/piecesha1
               go test -mod=readonly -buildvcs=false -c -o dist/torrent-arm.test .
@@ -133,8 +135,9 @@ jobs:
           docker run --rm --platform linux/arm/v7 -v "$PWD/dist:/dist:ro" debian:bullseye bash -euc '
             test "$(getconf LONG_BIT)" = 32
             getconf GNU_LIBC_VERSION
-            apt-get update
-            apt-get install -y --no-install-recommends libssl1.1
+            printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list
+            apt-get -o Dir::Etc::sourceparts=- update
+            apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends libssl1.1
             /dist/piecesha1-arm.test -test.v -test.run "^TestGoFallback$" -test.timeout=2m
             /dist/piecesha1-arm.test -test.v -test.run "^TestOpenSSLEVP$" -test.timeout=2m
             TS_SHA1_OPENSSL=0 /dist/torrent-arm.test -test.v -test.run "^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)" -test.count=10 -test.timeout=3m
