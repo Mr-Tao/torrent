@@ -6,26 +6,39 @@ on:
       - 'experiment/**'
       - 'fix/**'
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Full torrent commit SHA (empty uses selected branch; on master uses the validated experiment)'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: mycloud-engine-${{ github.ref }}
+  group: mycloud-engine-${{ github.ref }}-${{ inputs.source_sha || github.sha }}
   cancel-in-progress: true
 
 env:
   GOTOOLCHAIN: local
   TS_SHA1_OPENSSL: "0"
+  SOURCE_SHA: ${{ inputs.source_sha || (github.ref == 'refs/heads/master' && '34f974132b607f837024bf03d7a4f305271cf5c2' || github.sha) }}
 
 jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Validate source revision
+        working-directory: .
+        shell: bash
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full lowercase commit SHA'; exit 1; }
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: '1.25.7'
@@ -44,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: 34f974132b607f837024bf03d7a4f305271cf5c2
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
@@ -68,9 +82,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Validate source revision
+        working-directory: .
+        shell: bash
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full lowercase commit SHA'; exit 1; }
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: '1.25.7'
@@ -147,9 +168,16 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
+      - name: Validate source revision
+        working-directory: .
+        shell: bash
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full lowercase commit SHA'; exit 1; }
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: '1.25.7'
