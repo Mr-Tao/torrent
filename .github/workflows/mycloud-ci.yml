@@ -1,0 +1,72 @@
+name: MyCloud torrent engine CI
+on:
+  push:
+    branches:
+      - ci/mycloud-armv7
+      - 'experiment/**'
+      - 'fix/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mycloud-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  TS_SHA1_OPENSSL: "0"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.25.7'
+          cache: false
+      - run: |
+          git rev-parse HEAD
+          go version
+          go test -mod=readonly ./... -count=1 -timeout=5m
+      - name: Repeat responsive preload regression tests
+        run: go test -mod=readonly -v -run '^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)' -count=10 -timeout=5m .
+      - run: go test -mod=readonly -race . ./internal/piecesha1 -count=1 -timeout=10m
+
+  armv7:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.25.7'
+          cache: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+      - name: Cross-compile ARMv7 SHA-1 tests (not executed)
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: '7'
+          CGO_ENABLED: '1'
+          CC: arm-linux-gnueabihf-gcc
+        run: |
+          mkdir -p dist
+          go test -mod=readonly -c -o dist/piecesha1-arm.test ./internal/piecesha1
+          file dist/piecesha1-arm.test
+          readelf -h -A -d -V dist/piecesha1-arm.test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-armv7-compile-only
+          path: dist/piecesha1-arm.test
+          if-no-files-found: error
+          retention-days: 7
