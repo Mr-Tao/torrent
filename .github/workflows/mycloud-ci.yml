@@ -48,7 +48,7 @@ jobs:
           go version
           go test -mod=readonly ./... -count=1 -timeout=5m
       - name: Repeat responsive preload regression tests
-        run: go test -mod=readonly -v -run '^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)' -count=10 -timeout=5m .
+        run: go test -mod=readonly -v -run '^(TestResponsiveZeroReadahead|TestResponsiveExplicitReadaheadPreserved|TestRequestIteratorNonResponsiveFallback|TestReaderCanceledWithStaleAvailability)' -count=10 -timeout=5m .
       - run: go test -mod=readonly -race . ./internal/piecesha1 -count=1 -timeout=10m
 
   negative-control:
@@ -161,7 +161,7 @@ jobs:
             dpkg-query -s libssl1.1 | grep -Fx "Status: install ok installed"
             /dist/piecesha1-arm.test -test.v -test.run "^TestGoFallback$" -test.timeout=2m
             /dist/piecesha1-arm.test -test.v -test.run "^TestOpenSSLEVP$" -test.timeout=2m
-            TS_SHA1_OPENSSL=0 /dist/torrent-arm.test -test.v -test.run "^(TestResponsiveZeroReadahead|TestRequestIteratorNonResponsiveFallback)" -test.count=10 -test.timeout=3m
+            TS_SHA1_OPENSSL=0 /dist/torrent-arm.test -test.v -test.run "^(TestResponsiveZeroReadahead|TestResponsiveExplicitReadaheadPreserved|TestRequestIteratorNonResponsiveFallback|TestReaderCanceledWithStaleAvailability)" -test.count=10 -test.timeout=3m
           '
 
   arm64:

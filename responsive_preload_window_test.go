@@ -139,3 +139,50 @@ func TestRequestIteratorNonResponsiveFallback(t *testing.T) {
 		t.Fatalf("non-responsive reader produced %d chunks, want %d", count, want)
 	}
 }
+
+func TestResponsiveExplicitReadaheadPreserved(t *testing.T) {
+	cn := chokeFixture(1)
+	defer stopChokeFixture(cn)
+
+	const pieceLength int64 = 64 << 20
+	const readahead int64 = 2 << 20
+	*cn.t.length = pieceLength
+	cn.t.info.Length = pieceLength
+	cn.t.info.PieceLength = pieceLength
+
+	r := &reader{
+		t: cn.t, responsive: true, length: pieceLength, readahead: readahead,
+	}
+	cn.t.readers = map[*reader]struct{}{r: {}}
+
+	var count int
+	cn.iterPendingRequests(0, func(req request) bool {
+		count++
+		return true
+	})
+	if want := int(readahead / preloadTestChunkLength); count != want {
+		t.Fatalf("explicit readahead produced %d requests, want %d", count, want)
+	}
+}
+
+func TestResponsiveZeroReadaheadBoundedForLargePiece(t *testing.T) {
+	cn := chokeFixture(1)
+	defer stopChokeFixture(cn)
+
+	const pieceLength int64 = 64 << 20
+	*cn.t.length = pieceLength
+	cn.t.info.Length = pieceLength
+	cn.t.info.PieceLength = pieceLength
+
+	r := &reader{t: cn.t, responsive: true, length: pieceLength}
+	cn.t.readers = map[*reader]struct{}{r: {}}
+
+	var count int
+	cn.iterPendingRequests(0, func(req request) bool {
+		count++
+		return true
+	})
+	if want := int((2 << 20) / preloadTestChunkLength); count != want {
+		t.Fatalf("large piece zero readahead produced %d requests, want %d", count, want)
+	}
+}

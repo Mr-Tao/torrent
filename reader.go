@@ -242,17 +242,19 @@ func (r *reader) waitAvailable(
 			return 0, errReaderPositionChanged
 		}
 
-		avail = r.available(pos, wanted)
-		if avail != 0 {
-			return
+		// A stale availability bit must not keep a canceled or closed
+		// reader retrying a storage read forever.
+		if *ctxErr != nil {
+			return 0, *ctxErr
 		}
 
 		if r.t.closed.IsSet() {
 			return 0, errors.New("torrent closed")
 		}
 
-		if *ctxErr != nil {
-			return 0, *ctxErr
+		avail = r.available(pos, wanted)
+		if avail != 0 {
+			return
 		}
 
 		if !r.t.networkingEnabled {

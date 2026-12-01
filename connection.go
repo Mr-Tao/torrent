@@ -862,13 +862,14 @@ func (cn *connection) iterPendingRequests(
 
 		begin := r.offset + r.pos
 		ahead := r.readahead
-		// TorrServer preload uses a responsive reader with zero readahead
-		// at the file tail. A single-chunk window serializes the whole
-		// download behind peer RTTs. Allow at least the current piece to
-		// be requested in parallel, even with zero explicit readahead.
-		// The file and piece bounds below still cap emitted requests.
-		if ahead < t.info.PieceLength {
-			ahead = t.info.PieceLength
+		// Only zero-readahead preload needs an implicit window. Respect
+		// explicit streaming readahead, especially when a piece is larger
+		// than the RAM cache. Bound the implicit window to 2 MiB.
+		if ahead == 0 {
+			ahead = min(t.info.PieceLength, int64(2<<20))
+		}
+		if ahead < chunkSize {
+			ahead = chunkSize
 		}
 		if ahead > r.length-r.pos {
 			ahead = r.length - r.pos

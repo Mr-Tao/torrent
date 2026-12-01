@@ -26,6 +26,7 @@ type seekTestStorage struct {
 	firstReadBlocked chan struct{}
 	firstReadRelease chan struct{}
 	missing          bool
+	alwaysReadEOF    bool
 }
 
 func (s *seekTestStorage) OpenTorrent(
@@ -95,7 +96,7 @@ func (s *seekTestStorage) ReadAt(
 		<-s.firstReadRelease
 	}
 	<-s.release
-	if s.failFirstRead.Swap(false) {
+	if s.alwaysReadEOF || s.failFirstRead.Swap(false) {
 		return 0, io.ErrUnexpectedEOF
 	}
 
@@ -712,5 +713,65 @@ waitForRead:
 			"position after canceled read=%d, want %d",
 			pos, seekTarget,
 		)
+	}
+}
+
+func TestReaderCanceledWithStaleAvailability(t *testing.T) {
+	store := &seekTestStorage{
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+		alwaysReadEOF: true,
+	}
+	close(store.release)
+	info := metainfo.Info{
+		Name: "stale-availability.bin", Length: 16 << 10,
+		PieceLength: 16 << 10, Pieces: make([]byte, 20),
+	}
+	infoBytes, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := NewDefaultClientConfig()
+	cfg.ListenHost = func(string) string { return "127.0.0.1" }
+	cfg.ListenPort = 0
+	cfg.NoDHT = true
+	cfg.DisableUTP = true
+	cfg.DisableIPv6 = true
+	cfg.DisablePEX = true
+	cfg.DisableTrackers = true
+	cfg.NoDefaultPortForwarding = true
+	cfg.DefaultStorage = store
+	client, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	torr, _, err := client.AddTorrentSpec(TorrentSpecFromMetaInfo(&metainfo.MetaInfo{InfoBytes: infoBytes}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := torr.NewReader()
+	defer reader.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := reader.ReadContext(ctx, make([]byte, 1024))
+		done <- err
+	}()
+	select {
+	case <-store.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reader did not reach stale storage")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stale availability prevented cancellation")
 	}
 }
